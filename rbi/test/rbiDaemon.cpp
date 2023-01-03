@@ -1571,19 +1571,55 @@ bool parseXmlPRSPContent( TiXmlElement *pElement, SessionData *session, RBI_Defi
             const char *text= pChild->ToElement()->Attribute("mediaType");
             if ( !text )
             {
-               printf( "parseXmlPRSPContent: missing mediaType\n");
-               result= false;
-               detailCode = RBI_DetailCode_missingMediaType;
-               printf("RBI LSA-SE : Missing Media Type for %s spot %d\n", (action == RBI_SpotAction_replace) ? "Replace" : "Fixed", spotDfn->numSpots);
+               if (RBI_SpotAction_fixed != action)
+               {
+                  printf( "parseXmlPRSPContent: missing mediaType\n");
+                  result= false;
+                  detailCode = RBI_DetailCode_missingMediaType;
+                  printf("RBI LSA-SE : Missing Media Type for %s spot %d\n", (action == RBI_SpotAction_replace) ? "Replace" : "Fixed", spotDfn->numSpots);
+               }
+               else
+               {
+                  printf("parseXmlPRSPContent: fixed action, ignore missing mediaType error\n");
+                  text= pChild->ToElement()->GetText();
+                  len= strlen(text);
+                  if ( (len == 0) || (len > RBI_MAX_CONTENT_URI_LEN) )
+                  {
+                     printf( "parseXmlPRSPContent: bad content uri len; %d\n", len );
+                     result= false;
+                  }
+                  strncpy( uri, text, RBI_MAX_CONTENT_URI_LEN );
+                  uri[RBI_MAX_CONTENT_URI_LEN]= '\0';
+                  printf( "parseXmlPRSPContent: Asset URL:%s\n", text );
+                  *assetFound = true;
+               }
             }
             else
             {
                if (  strncmp( text, "video/mp2ts", 11 ) != 0 )
                {
-                  printf( "parseXmlPRSPContent: bad mediaType:value=[%s]\n",  text);
-                  result= false;
-                  detailCode = RBI_DetailCode_matchingAssetNotFound;
-                  printf("RBI LSA-SE : Matching Asset Not Found for %s spot %d\n", (action == RBI_SpotAction_replace) ? "Replace" : "Fixed", spotDfn->numSpots);
+                  if (RBI_SpotAction_fixed != action)
+                  {
+                     printf( "parseXmlPRSPContent: bad mediaType:value=[%s]\n",  text);
+                     result= false;
+                     detailCode = RBI_DetailCode_matchingAssetNotFound;
+                     printf("RBI LSA-SE : Matching Asset Not Found for %s spot %d\n", (action == RBI_SpotAction_replace) ? "Replace" : "Fixed", spotDfn->numSpots);
+                  }
+                  else
+                  {
+                     printf("parseXmlPRSPContent: fixed action, ignore the mediaType error\n");
+                     text= pChild->ToElement()->GetText();
+                     len= strlen(text);
+                     if ( (len == 0) || (len > RBI_MAX_CONTENT_URI_LEN) )
+                     {
+                        printf( "parseXmlPRSPContent: bad content uri len; %d\n", len );
+                        result= false;
+                     }
+                     strncpy( uri, text, RBI_MAX_CONTENT_URI_LEN );
+                     uri[RBI_MAX_CONTENT_URI_LEN]= '\0';
+                     printf( "parseXmlPRSPContent: Asset URL:%s\n", text );
+                     *assetFound = true;
+                  }
                }
                else
                {
@@ -1596,6 +1632,21 @@ bool parseXmlPRSPContent( TiXmlElement *pElement, SessionData *session, RBI_Defi
                         detailCode = RBI_DetailCode_PRSPAudioAssetNotFound;
                         printf("RBI LSA-SE : Audio Asset Not Found for %s spot %d\n", (action == RBI_SpotAction_replace) ? "Replace" : "Fixed", spotDfn->numSpots);
                      }
+                     text= pChild->ToElement()->GetText();
+                     len= strlen(text);
+                     if ( (len == 0) || (len > RBI_MAX_CONTENT_URI_LEN) )
+                     {
+                        printf( "parseXmlPRSPContent: bad content uri len; %d\n", len );
+                        result= false;
+                     }
+                     strncpy( uri, text, RBI_MAX_CONTENT_URI_LEN );
+                     uri[RBI_MAX_CONTENT_URI_LEN]= '\0';
+                     printf( "parseXmlPRSPContent: Asset URL:%s\n", text );
+                     *assetFound = true;
+                  }
+                  else
+                  {
+                     printf("parseXmlPRSPContent: fixed action, ignore the codec error\n");
                      text= pChild->ToElement()->GetText();
                      len= strlen(text);
                      if ( (len == 0) || (len > RBI_MAX_CONTENT_URI_LEN) )
