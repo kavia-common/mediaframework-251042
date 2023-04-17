@@ -200,7 +200,10 @@ static int connect_to_trm()
 
 			int current_flags = fcntl(socket_fd, F_GETFL, 0);
 			current_flags &= (~O_NONBLOCK);
-			fcntl(socket_fd, F_SETFL, current_flags);
+			//CID:18291-Unchecked return value from library
+			if(fcntl(socket_fd, F_SETFL, current_flags) == -1){
+				RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.TRH", "%s:%d: socket error %d, closing socket\n",__FUNCTION__, __LINE__, socket_error);
+			}
 			trm_socket_fd = socket_fd;
 			is_connected = 1;
 			notify_trm_connection_status_change(TRUE);
@@ -473,12 +476,15 @@ eventListener(listener)
 {
 	RDK_LOG(RDK_LOG_INFO, "LOG.RDK.TRH", "Enter %s:%d this = %p\n",__FUNCTION__,__LINE__,this);
 	init();
+	mRunning = false;//uninitialized pointer field
 	
 	tunerStopCond = g_cond_new();
 	tunerStopMutex = g_mutex_new ();
 	rmf_osal_mutexAcquire( g_mutex);
 	gTrhList.push_back(this);
 	rmf_osal_mutexRelease( g_mutex);
+	resrvResponseRecieved = true;
+	reservationSuccess = false;
 }
 
 TunerReservationHelperImpl::~TunerReservationHelperImpl()
@@ -947,7 +953,7 @@ void RecorderMessageProcessor::operator() (const TRM::ReleaseTunerReservationRes
 	trh =  getTRH(token);
 	if ( NULL == trh )
 	{
-		RDK_LOG( RDK_LOG_ERROR , "LOG.RDK.TRH", "NotifyTunerReservationRelease -Matching TRH couldnot be found\n", __FUNCTION__);
+		RDK_LOG( RDK_LOG_ERROR , "LOG.RDK.TRH", "%s-NotifyTunerReservationRelease -Matching TRH couldnot be found\n", __FUNCTION__);
 	}
 	else
 	{
@@ -955,13 +961,13 @@ void RecorderMessageProcessor::operator() (const TRM::ReleaseTunerReservationRes
 		el = trh->getEventListener();
 		if ( true == isReleased )
 		{
-			RDK_LOG( RDK_LOG_INFO , "LOG.RDK.TRH", "ReleaseTunerReservationResponse -Tuner released\n", __FUNCTION__);
+			RDK_LOG( RDK_LOG_INFO , "LOG.RDK.TRH", "%s-ReleaseTunerReservationResponse -Tuner released\n", __FUNCTION__);
 			if(el)
 				el->releaseReservationSuccess();
 		}
 		else
 		{
-			RDK_LOG( RDK_LOG_WARN, "LOG.RDK.TRH", "ReleaseTunerReservationResponse -Tuner release failed\n", __FUNCTION__);
+			RDK_LOG( RDK_LOG_WARN, "LOG.RDK.TRH", "%s-ReleaseTunerReservationResponse -Tuner release failed\n", __FUNCTION__);
 			if(el)
 				el->releaseReservationFailed();
 		}

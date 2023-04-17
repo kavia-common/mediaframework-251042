@@ -2281,6 +2281,10 @@ static int connect_to_trm()
 		if (-1 == trm_socket_fd )
 		{
 			socket_fd = socket(AF_INET, SOCK_STREAM, 0);
+			if(socket_fd < 0){
+				perror("socket failed");
+				exit(EXIT_FAILURE);
+			}
 		}
 		else
 		{
