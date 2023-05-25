@@ -11,8 +11,6 @@
 #include "rmfcore.h"
 #include "rmfbase.h"
 
-
-
 namespace libmediaplayer
 {
     struct notification_payload
@@ -39,9 +37,16 @@ namespace libmediaplayer
         INVALID
     } source_type_t;
 
+    typedef enum
+    {
+        CAS_TYPE_NONE = -1,
+        CAS_TYPE_ANYCAS = 1
+    } cas_type_t;
+
     typedef uint32_t rmf_osal_eventqueue_handle_t; //Avoid exposing rmf_osal_* to application and forward declare type locally.
     class mediaplayer;
-    
+    class CASService;
+
     class element_config_helper // Helps set up RMF elements in accordance with their specialization.
     {
         public:
@@ -82,10 +87,12 @@ namespace libmediaplayer
         public:
         static int initialize(source_type_t type, bool initLogger, bool createMainLoop);
         static int deinitialize(source_type_t type);
-    
+
         //static player_id_t createMediaPlayer(std::string &service_descriptor);
-        static mediaplayer * createMediaPlayer(source_type_t source_type, const std::string &service_descriptor); //TODO: memory management using smart pointers?
-        mediaplayer(source_type_t source_type, const std::string &service_descriptor);
+        /* By default cas_type is CAS_TYPE_NONE, need to modify as per required cas_type. */
+        static mediaplayer * createMediaPlayer(source_type_t source_type, const std::string &service_descriptor, cas_type_t cas_type=CAS_TYPE_NONE); //TODO: memory management using smart pointers?
+
+        mediaplayer(source_type_t source_type, const std::string &service_descriptor, cas_type_t cas_type);
         ~mediaplayer();
         int play();
         int stop();
@@ -101,7 +108,18 @@ namespace libmediaplayer
         void setSourceEventHandler(std::unique_ptr <IRMFMediaEvents> handler);
         void clearSourceEventHandler();
 
-        
+        /**
+         * @brief     This method is to provide current CASService instance for the given CAS type
+         * @details   None
+         *
+         * @parm[in]  None
+         * @parm[out] None
+         *
+         * @return    weak pointer of the CASService
+         */
+        std::weak_ptr<CASService> getCasServiceInstance();
+
+
         private:
         int createSource();
         int createSink();
@@ -109,7 +127,22 @@ namespace libmediaplayer
         int configureSink();
         int destroySourceAndSink();
         void eventDispatcher();
-    
+
+        /**
+         * @brief     This method is to create CAS service instance for the given CAS type
+         * @details   This method is to create CAS service instance with service related info 
+         *            for the given CAS type 
+         *
+         * @parm[in]  service_descriptor holds service related info like PAT, PMT,CAT etc 
+         * @parm[in]  cas_type holds type of the CAS system
+         * @parm[out] None
+         *
+         * @return    shared pointer of the CASService
+         */
+        std::shared_ptr<CASService> createCasServiceInstance(
+                                    const std::string service_descriptor,
+                                    cas_type_t        cas_type);
+
         //Static data.
         static bool m_create_mainloop;
 
@@ -127,8 +160,10 @@ namespace libmediaplayer
         event_callback m_error_callback;
         void * m_callback_data;
         std::unique_ptr <IRMFMediaEvents> m_source_event_handler;
+        cas_type_t                  m_cas_type;   /* Holds CAS type */
+        std::shared_ptr<CASService> m_casService; /* Holds shared pointer of the CAS service */
     };
-    
+
 }
 
 #endif //__LIBMEDIAPLAYER_H__

@@ -28,22 +28,49 @@ LOCAL_DEFINES =   -DUSE_TUNER \
                   -fno-strict-aliasing \
                   -D_GNU_SOURCE
 
+if ENABLE_EXTERNAL_CAS
+LOCAL_DEFINES += -DUSE_EXTERNAL_CAS 
+endif
 
 
-
-
-AM_CXXFLAGS =  -fdata-sections -ffunction-sections -pthread $(GST_CFLAGS) $(LOCAL_DEFINES) \
+AM_CXXFLAGS = -fdata-sections -ffunction-sections -pthread $(GST_CFLAGS) $(LOCAL_DEFINES) \
               -I${top_srcdir}/osal/include \
               -I${top_srcdir}/qamsource/main \
               -I${top_srcdir}/core \
               -I${top_srcdir}/libmediaplayer
 
+if ENABLE_EXTERNAL_CAS
+AM_CXXFLAGS += -I${top_srcdir}/anycas -std=c++17
+endif
+
 lib_LTLIBRARIES = libmediaplayer.la
-libmediaplayer_la_LDFLAGS = -lrdkloggers -llog4c -lcanh -lrmfosal
+libmediaplayer_la_LDFLAGS = -lrdkloggers -llog4c -lrmfosal
+
+if ENABLE_EXTERNAL_CAS
+libmediaplayer_la_LDFLAGS += -ljsoncpp -lrmfosalutils
+else
+libmediaplayer_la_LDFLAGS += -lcanh
+endif
+
+if ENABLE_EXTERNAL_CAS
+libmediaplayer_la_SOURCES = libmediaplayer.cpp \
+                            AnyCasCASServiceImpl.cpp
+else
 libmediaplayer_la_SOURCES = libmediaplayer.cpp
-libmediaplayer_la_LIBADD = ${top_builddir}/core/librmfbase.la ${top_builddir}/init/librmfinit.la ${top_builddir}/mediaplayersink/libmediaplayersink.la ${top_builddir}/qamsource/main/libqamsrc.la ${top_builddir}/sdv/configuration/librmfsdvconfiguration.la ${top_builddir}/sdv/discovery/librmfsdvdiscovery.la ${top_builddir}/qamsource/sdv/libsdvsectionfilter.la 
+endif
+
+if ENABLE_EXTERNAL_CAS
+libmediaplayer_la_LIBADD = ${top_builddir}/core/librmfbase.la ${top_builddir}/init/librmfinit.la ${top_builddir}/mediaplayersink/libmediaplayersink.la ${top_builddir}/qamsource/main/libqamsrc.la $(abs_top_builddir)/anycas/libanycas.la
+else
+libmediaplayer_la_LIBADD = ${top_builddir}/core/librmfbase.la ${top_builddir}/init/librmfinit.la ${top_builddir}/mediaplayersink/libmediaplayersink.la ${top_builddir}/qamsource/main/libqamsrc.la ${top_builddir}/sdv/configuration/librmfsdvconfiguration.la ${top_builddir}/sdv/discovery/librmfsdvdiscovery.la ${top_builddir}/qamsource/sdv/libsdvsectionfilter.la
+endif
 
 EXTRA_DIST = libmediaplayer.h
+
+if ENABLE_EXTERNAL_CAS
+EXTRA_DIST += AnyCasCASServiceImpl.h \
+              CASService.h
+endif
 
 libmediaplayer_la_includedir = $(includedir)
 libmediaplayer_la_include_HEADERS = $(EXTRA_DIST)

@@ -24,16 +24,21 @@
 #include <gst/gst.h>
 
 #include "rmf_osal_event.h"
-#include "rmfqamsrc.h" 
+#include "rmfqamsrc.h"
 #include "mediaplayersink.h"
 #include "rmf_platform.h"
 
 #include "libmediaplayer.h"
 #include "libmediaplayer_utils.h"
+#ifdef USE_EXTERNAL_CAS
+#include "AnyCasCASServiceImpl.h"
+#else
+#include "CASService.h"
+#endif /* USE_EXTERNAL_CAS */
 
-namespace event_type 
+namespace event_type
 {
-    enum 
+    enum
     {
         STATUS=0,
         ERROR,
@@ -64,6 +69,13 @@ namespace libmediaplayer
                 case RMF_QAMSRC_EVENT_STREAMING_STARTED: //fall through
                 case RMF_QAMSRC_EVENT_ERRORS_ALL_CLEAR: //fall through
                 case RMF_QAMSRC_EVENT_SPTS_OK: //fall through
+                case RMF_QAMSRC_EVENT_PAT_ACQUIRED: /* Adding PSI events required by CASService */
+                case RMF_QAMSRC_EVENT_PMT_ACQUIRED:
+                case RMF_QAMSRC_EVENT_CAT_ACQUIRED:
+                case RMF_QAMSRC_EVENT_SECTION_ACQUIRED:
+                case RMF_QAMSRC_EVENT_PAT_UPDATE:
+                case RMF_QAMSRC_EVENT_PMT_UPDATE:
+                case RMF_QAMSRC_EVENT_CAT_UPDATE:
                 {
                     notification_payload * payload  = new notification_payload(m_source, static_cast <long long>(status.m_status),
                         m_status_translator(status), "");
@@ -142,6 +154,13 @@ namespace libmediaplayer
         player->enqueueEvent(event_type::STATUS, payload);
     }
 
+    static void mediaSinkPmtUpdateCallback(void* data)
+    {
+        /* This callback is called when the PMT is updated and the PID is set in the pipeline */
+        mediaplayer* player = static_cast <mediaplayer *> (data);
+        notification_payload* payload  = new notification_payload("mpsink", 0, "pmtUpdate", "");
+        player->enqueueEvent(event_type::STATUS, payload);
+    }
 
 
     mp_sink_config_helper::mp_sink_config_helper()
@@ -176,6 +195,7 @@ namespace libmediaplayer
         sink_element->setVideoPlayingCallback(mediaSinkFirstVideoFrameCallback, static_cast <void *> (&player));
         sink_element->setAudioPlayingCallback(mediaSinkFirstAudioFrameCallback, static_cast <void *> (&player));
         sink_element->setMediaWarningCallback(mediaSinkMediaWarningCallback, static_cast <void *> (&player));
+        sink_element->setPmtUpdateCallback(mediaSinkPmtUpdateCallback, static_cast <void *> (&player));
         return ret;
     }
 
@@ -188,6 +208,7 @@ namespace libmediaplayer
         sink_element->setVideoPlayingCallback(nullptr, nullptr);
         sink_element->setAudioPlayingCallback(nullptr, nullptr);
         sink_element->setMediaWarningCallback(nullptr, nullptr);
+        sink_element->setPmtUpdateCallback(nullptr, nullptr);
         sink_element->setSource(nullptr); //TODO: is this the right sequence for this call? Is this even necessary?
         sink_element->term(); //TODO: check return and propagate errors
         return ret;
@@ -198,7 +219,7 @@ namespace libmediaplayer
         INFO("Creating new qam_source_config_helper object 0x%p.\n", this);
 
     }
-    
+
     qam_source_config_helper::~qam_source_config_helper()
     {
         INFO("Destroying qam_source_config_helper object 0x%p.\n", this);
@@ -288,21 +309,57 @@ namespace libmediaplayer
     }
 
     //static player_id_t createMediaPlayer(std::string &service_descriptor);
-    mediaplayer * mediaplayer::createMediaPlayer(source_type_t source_type, const std::string &service_descriptor)
+    mediaplayer * mediaplayer::createMediaPlayer(source_type_t source_type, const std::string &service_descriptor, cas_type_t cas_type)
     {
-        mediaplayer * ptr = new mediaplayer(source_type, service_descriptor);
+        bool retVal = false;
+
+        mediaplayer * ptr = new mediaplayer(source_type, service_descriptor, cas_type);
         if(nullptr == ptr)
         {
             ERROR("Could not create new mediaplayer object.\n");
         }
+        else
+        {
+            if(ptr->m_casService != nullptr)
+            {
+                retVal = ptr->m_casService->initializeCasService(reinterpret_cast<void*>(ptr->m_source_element),
+                                                                 reinterpret_cast<void*>(ptr->m_sink_element.get()));
+            }
+
+            if((ptr->m_casService == nullptr) || (false == retVal))
+            {
+                ERROR("CAS service initialization failed.\n");
+                delete ptr;
+                ptr = nullptr;
+            }
+            else
+            {
+                INFO("CAS service initialization is success \n");
+            }
+        }
+
         return ptr;
     }
 
-    mediaplayer::mediaplayer(source_type_t source_type, const std::string &service_descriptor): m_source_type(source_type), m_service_descriptor(service_descriptor),
-        m_source_element(nullptr), m_status_callback(nullptr), m_error_callback(nullptr)
+    mediaplayer::mediaplayer(source_type_t source_type, const std::string &service_descriptor, cas_type_t cas_type):
+      m_source_type(source_type),
+      m_cas_type(cas_type),
+      m_casService(nullptr),
+      m_service_descriptor(service_descriptor),
+      m_source_element(nullptr),
+      m_status_callback(nullptr),
+      m_error_callback(nullptr)
     {
         INFO("Creating new mediaplayer object for descriptor %s\n", m_service_descriptor.c_str());
-        
+
+        /* Create the CAS service instance */
+        m_casService = createCasServiceInstance(m_service_descriptor, m_cas_type);
+        if(m_casService != nullptr)
+        {
+            /* Get only the URI of the channel to play from CASService*/
+            m_service_descriptor = m_casService->getServiceUri();
+        }
+
         rmf_Error rmf_error = rmf_osal_eventqueue_create((const uint8_t*) "libmediaplayer", &m_event_queue);
         if (RMF_SUCCESS != rmf_error )
         {
@@ -318,7 +375,7 @@ namespace libmediaplayer
         }
 
         m_sink_configurer = std::make_unique <mp_sink_config_helper> ();
-        
+
         createSource();
         configureSource();
         createSink();
@@ -334,9 +391,17 @@ namespace libmediaplayer
     {
         INFO("Destroying mediaplayer object for descriptor %s\n", m_service_descriptor.c_str());
         destroySourceAndSink();
+
         enqueueEvent(event_type::TERMINATE, nullptr);
         m_dispatch_thread.join();
-        rmf_osal_eventqueue_delete(m_event_queue); 
+        rmf_osal_eventqueue_delete(m_event_queue);
+
+        /* Terminate CAS service */
+        if(m_casService != nullptr)
+        {
+            m_casService->terminateCasService();
+            m_casService.reset();
+        }
     }
 
     static void free_event_payload (void* ptr)
@@ -374,23 +439,34 @@ namespace libmediaplayer
         m_status_callback = status_cb;
         m_error_callback = error_cb;
         m_callback_data = data;
+
+        /* Provide the callback to CASService to inform about CAS status/error */
+        m_casService->registerCallbacks(m_status_callback, m_error_callback, m_callback_data);
+
         INFO("Registered callbacks.\n");
         return;
+    }
+
+    std::weak_ptr<CASService> mediaplayer::getCasServiceInstance()
+    {
+        std::weak_ptr<CASService> casService = m_casService;
+        return casService;
     }
 
     void mediaplayer::eventDispatcher()
     {
         INFO("%s thread starts.\n", __FUNCTION__);
-        
+
         rmf_Error ret;
         rmf_osal_event_handle_t event_handle;
         uint32_t event_type;
         rmf_osal_event_params_t eventData;
         rmf_osal_event_category_t eventCategory;
         bool run_loop = true;
+        notification_payload * payload;
 
         while(run_loop)
-	    {
+        {
             ret = rmf_osal_eventqueue_get_next_event(m_event_queue, &event_handle, &eventCategory, &event_type, &eventData);
             if ( RMF_SUCCESS != ret)
             {
@@ -404,35 +480,45 @@ namespace libmediaplayer
                 {
                     case event_type::STATUS:
                     {
-                        notification_payload * payload = static_cast <notification_payload *>(eventData.data);
+                        payload = static_cast <notification_payload *>(eventData.data);
+                        /* Send event and payload to CAS service for processing */
+                        if(m_casService != nullptr)
+                        {
+                            m_casService->processEvent(payload);
+                        }
                         if(nullptr != m_status_callback) //FIXME: protect against race?
                         {
                             m_status_callback(payload, m_callback_data);
                         }
                     }
                     break;
-                    
+
                     case event_type::ERROR:
                     {
-                        notification_payload * payload = static_cast <notification_payload *>(eventData.data);
+                        payload = static_cast <notification_payload *>(eventData.data);
+                        /* Send event and payload to CAS service for processing */
+                        if(m_casService != nullptr)
+                        {
+                            m_casService->processEvent(payload);
+                        }
                         if(nullptr != m_error_callback) //FIXME: protect against race?
                         {
                             m_error_callback(payload, m_callback_data);
                         }
                     }
                     break;
-                    
+
                     case event_type::TERMINATE:
                         INFO("Received terminate event.\n");
                         run_loop = false;
                         break;
-                    
+
                     default:
                         ERROR("Unhandled event type received.\n");
                 }
             }
             rmf_osal_event_delete(event_handle);
-	    } 
+        }
         INFO("%s thread exits.\n", __FUNCTION__);
         return;
     }
@@ -451,18 +537,34 @@ namespace libmediaplayer
 
     int mediaplayer::play()
     {
-        int ret = 0;
-        m_source_element->play();
-        INFO("Playing.\n");
+        int  ret = 0;
+
+        /* Start CAS service before starting mediaplayer source element */
+        if(false == m_casService->startCasService())
+        {
+            ERROR("startCasService failed\n");
+        }
+
+	m_source_element->play();
+
+	INFO("Playing.\n");
         return ret;
     }
 
     int mediaplayer::stop()
     {
-        int ret = 0;
+        int  ret = 0;
+
         m_source_element->stop();
+
         INFO("Stopping.\n");
-        return ret;        
+
+        /* Stop CAS service after stopping mediaplayer source element */
+        if(false == m_casService->stopCasService())
+        {
+            ERROR("stopCasService failed\n");
+        }
+        return ret;
     }
 
     int mediaplayer::createSource()
@@ -521,7 +623,7 @@ namespace libmediaplayer
             RMFQAMSrc::freeQAMSourceInstance(static_cast <RMFQAMSrc* > (m_source_element));
         }
         //TODO: Check return and propagate errors above
-        return ret;        
+        return ret;
     }
 
     int mediaplayer::mute(bool setMuted)
@@ -550,4 +652,46 @@ namespace libmediaplayer
         sink->setVolume(volume);
         return 0;
     }
+
+    std::shared_ptr<CASService> mediaplayer::createCasServiceInstance(
+                                const std::string service_descriptor,
+                                cas_type_t        cas_type)
+    {
+        std::shared_ptr<CASService> casService = nullptr;
+        switch (cas_type)
+        {
+            case CAS_TYPE_ANYCAS:
+            {
+#ifdef USE_EXTERNAL_CAS
+                casService = std::make_shared<AnyCasCASServiceImpl>(service_descriptor);
+                if(nullptr == casService)
+                {
+                    ERROR("AnyCAS - CAS Service instance creation failed \n");
+                }
+#endif /* USE_EXTERNAL_CAS */
+            }
+            break;
+
+            case CAS_TYPE_NONE:
+            {
+                INFO("No cas_type is used \n");
+
+                /* Create CAS service instance of base class CASService */
+                casService = std::make_shared<CASService>(service_descriptor);
+                if(nullptr == casService)
+                {
+                    ERROR("CAS Service instance creation failed \n");
+                }
+            }
+            break;
+
+            default:
+            {
+                ERROR("cas_type %d not supported\n", cas_type);
+            }
+            break;
+        }
+        return casService;
+    }
+
 }
